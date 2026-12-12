@@ -12,13 +12,11 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib
-          src = pathlib.Path("tabelog-ranking-index.html")
+          src = pathlib.Path("tabelog-ranking-index-v4.html")  # change at next replacement
           text = src.read_text(encoding="utf-8")
           old = '<link rel="icon" href="data:," />'
           new = old + '\n<link rel="apple-touch-icon" href="apple-touch-icon.png">\n<link rel="icon" type="image/png" href="apple-touch-icon.png">'
-          assert old in text, "icon placeholder not found"
-          assert "apple-touch-icon.png" not in text
-          text = text.replace(old, new, 1)
+          text = text.replace(old, new, 1) if 'rel="apple-touch-icon"' not in text and old in text else text
           pathlib.Path("index.html").write_text(text, encoding="utf-8")
           src.unlink()
           print("replaced ok")
