@@ -12,7 +12,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib
-          src = pathlib.Path("tabelog-ranking-index-v2.html")
+          src = pathlib.Path("tabelog-ranking-index.html")
           text = src.read_text(encoding="utf-8")
           old = '<link rel="icon" href="data:," />'
           new = old + '\n<link rel="apple-touch-icon" href="apple-touch-icon.png">\n<link rel="icon" type="image/png" href="apple-touch-icon.png">'
