@@ -339,7 +339,7 @@
       <h2 class="view-title" id="viewTitle">総合ランキング<span class="vcount" id="viewCount"></span></h2>
       <p class="view-note">★の高い順（評価なしは最後）</p>
     </div>
-    <section class="map-block" id="mapBlock" hidden aria-label="エリア地図">
+    <section class="map-block" id="mapBlock" hidden aria-label="お店の地図">
       <div class="map-head">
         <h3 class="map-title">地図で見る</h3>
         <p class="map-note" id="mapNote"></p>
@@ -366,7 +366,7 @@
   <footer>
     データ：<a href="https://tabelog.com/rvwr/005974294/hozon_restaurants/list" target="_blank" rel="noopener">食べログ保存リスト</a>（2026年12月5日取得時点）。評価は取得時点の食べログの点数です。<br>
     ジャンルは食べログの表記をもとに9分類、エリアは最寄り駅をもとに9エリアへ振り分けています。対象エリア外のお店は総合・ジャンル別ランキングにのみ含まれます。<br>
-    エリア別の地図は、各エリアの上位50店を場所データと照合し、店名と場所の一致を確認できたお店のみピンを表示しています。地図上の白いラベルは駅の位置です。<br>
+    地図はエリア別・ジャンル別で表示され、今の絞り込みに合わせてピンが変わります。ピンは、各エリアの上位50店を場所データと照合し、店名と場所の一致を確認できたお店だけに表示しています（座標が確認できていないお店にはピンは立ちません）。地図上の白いラベルは駅の位置です。<br>
     「バー」は、バー・ワインバー・ビアバー・日本酒バー・ダイニングバーなど“食後に一杯”のお店だけに絞っています。居酒屋・ハンバーグ店など食事が中心のお店は、主ジャンル（和食・その他など）に分類しています。
   </footer>
 </div>
@@ -467,7 +467,7 @@ function render(){
   emptyEl.classList.toggle('show', items.length===0);
   loadMoreBtn.hidden = n >= items.length;
   shownCountEl.textContent = items.length ? (n.toLocaleString('ja-JP') + " / " + items.length.toLocaleString('ja-JP') + " 件を表示中") : "";
-  syncMap();
+  syncMap(items);
   saveUIState();
 }
 
@@ -629,35 +629,89 @@ function highlightStation(st){
   mapPick.innerHTML = '<b>' + esc(st.n) + '</b>　駅の位置を表示しています';
   mapPick.hidden = false;
 }
-function syncMap(){
-  if(state.view !== "area" || state.query){
+/* Coordinates live in AREAPINS, keyed by area, where each entry's "r" is the
+   shop's rank within that area's full list. Resolve every pin back to its
+   shop once (shop URLs are unique across DATA) so any filtered list —
+   genre tab, or area tab with a search query — can look up which of its
+   shops have verified coordinates. Shops without an entry get no pin. */
+var coordByShop = {};
+AREAS.forEach(function(area){
+  var areaList = sortedAll.filter(function(d){ return d.a === area; });
+  (AREAPINS[area] || []).forEach(function(p){
+    var shop = areaList[p.r - 1];
+    if(shop && shop.u) coordByShop[shop.u] = { lat: p.lat, lng: p.lng };
+  });
+});
+function pinsForItems(items){
+  var pins = [];
+  items.forEach(function(d, i){
+    var c = d.u ? coordByShop[d.u] : null;
+    if(c) pins.push({ r: i + 1, n: d.n, t: d.r, lat: c.lat, lng: c.lng, area: d.a });
+  });
+  return pins;
+}
+function stationsForPins(pins){
+  if(state.view === "area") return (STATIONS[state.area] || []).slice();
+  var seen = {}, candidates = [];
+  pins.forEach(function(p){
+    (STATIONS[p.area] || []).forEach(function(s){
+      if(!seen[s.n]){ seen[s.n] = true; candidates.push(s); }
+    });
+  });
+  /* Genre view can span several areas: keep only stations near a pin so the
+     labels stay relevant (e.g. the station the user searched by) and the
+     map framing stays on the shops. */
+  return candidates.filter(function(s){
+    return pins.some(function(p){
+      var dLat = (s.lat - p.lat) * 111;
+      var dLng = (s.lng - p.lng) * 91;
+      return Math.sqrt(dLat * dLat + dLng * dLng) <= 2;
+    });
+  });
+}
+function showMapFallback(pins){
+  /* The static per-area images carry that area's unfiltered pins baked in,
+     so they are only honest for the plain area view. A filtered view would
+     show shops that are not in the list; say so instead of drawing a
+     misleading map. */
+  if(state.view === "area" && !state.query){ showStaticMap(state.area); return; }
+  destroyMap();
+  mapEl.hidden = true;
+  mapWrap.hidden = true;
+  mapAttrib.hidden = true;
+  mapUnavailable.textContent = "絞り込み中の地図は、地図機能が利用できる環境でのみ表示できます。お店の場所は各店の食べログページで確認できます。";
+  mapUnavailable.hidden = false;
+}
+function syncMap(items){
+  items = items || currentList();
+  clearPick();
+  if(state.view === "all" || !items.length){
     mapBlock.hidden = true;
     destroyMap();
     return;
   }
-  var area = state.area;
-  var pins = AREAPINS[area] || [];
+  var pins = pinsForItems(items);
   mapBlock.hidden = false;
-  clearPick();
+  mapNote.textContent = "ピン表示 " + pins.length + "店（表示中" + items.length + "店中・座標確認済み）／ピンの数字は順位・白いラベルは駅";
   if(!pins.length){
     destroyMap();
     mapEl.hidden = true;
     mapWrap.hidden = true;
     mapAttrib.hidden = true;
+    mapUnavailable.textContent = "この表示では、座標が確認できているお店がありません。ピンを表示できるお店がないため、地図は表示していません。";
     mapUnavailable.hidden = false;
-    mapNote.textContent = "";
     return;
   }
   mapUnavailable.hidden = true;
-  var areaTotal = areaCounts[area] || pins.length;
-  mapNote.textContent = "ピン表示 " + pins.length + "店（エリア全" + areaTotal + "店中・上位" + Math.min(50, areaTotal) + "店を照合）／ピンの数字は順位・白いラベルは駅";
-  if(mapKey === area && mapHandle){ attachRowClicks(pins); return; }
+  var stations = stationsForPins(pins);
+  var sig = state.view + "|" + (state.view === "genre" ? state.genre : state.area) + "|" + state.query
+          + "|" + pins.map(function(p){ return p.r; }).join(",");
+  if(mapKey === sig && mapHandle){ attachRowClicks(pins); return; }
   destroyMap();
   mapWrap.hidden = true;
   mapAttrib.hidden = true;
   mapEl.hidden = false;
-  if(!window.MapHelpers){ showStaticMap(area); return; }
-  var stations = STATIONS[area] || [];
+  if(!window.MapHelpers){ showMapFallback(pins); return; }
   var places = pins.map(function(p){ return {lat:p.lat, lng:p.lng, label:p.n}; })
     .concat(stations.map(function(s){ return {lat:s.lat, lng:s.lng, label:s.n}; }));
   mapHandle = MapHelpers.mountMap(mapEl, {
@@ -673,8 +727,8 @@ function syncMap(){
       if(index >= pins.length){ highlightStation(stations[index - pins.length]); return; }
       highlightRow(pins[index]);
     }
-  }, function(){ showStaticMap(area); });
-  if(mapHandle){ mapKey = area; attachRowClicks(pins); }
+  }, function(){ showMapFallback(pins); });
+  if(mapHandle){ mapKey = sig; attachRowClicks(pins); }
 }
 
 /* ---------- session state restore ----------
